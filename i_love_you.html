@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Sani sevaman</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#ff2b45;font-family:Georgia,serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+  .panel{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;justify-content:center;width:min(92vw,460px);flex-wrap:wrap;text-align:center}
+  [hidden]{display:none!important}
+  input,button{font:18px Georgia,serif;border:1px solid #ff2b45;border-radius:30px;padding:12px 18px;background:#000;color:#ff2b45}
+  input{flex:1;min-width:180px}
+  button{background:#ff2b45;color:#000;cursor:pointer}
+  #hint{width:100%;font-size:14px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="panel" id="start">
+  <input id="name" placeholder="Ismingizni kiriting" maxlength="30" autocomplete="off">
+  <button id="next">Keyingisi</button>
+</div>
+
+<div class="panel" id="controls" hidden>
+  <div id="hint">Aylantirish uchun suring. Yaqinlashtirish uchun ikki barmoqni oching.</div>
+  <button id="out" aria-label="Uzoqlashtirish">−</button>
+  <button id="in" aria-label="Yaqinlashtirish">+</button>
+  <button id="home">Yurakka qaytish</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+const LOVE = ["Sani sevaman","I love you","Я тебя люблю","Seni seviyorum","Je t’aime","Te amo","Ti amo","Ich liebe dich","사랑해","愛してる","我爱你","أحبك","मैं तुमसे प्यार करता हूँ","Σ’ αγαπώ","Kocham cię","Eu te amo","Мен сені сүйемін","Мен сени сүйөм","Man turo dӯst medoram","Ik hou van jou","Jag älskar dig","ฉันรักคุณ","Anh yêu em","אני אוהב אותך","Aku cinta kamu","Mahal kita","Szeretlek","Miluji tě","Te iubesc","Nakupenda"];
+const WORDS = ["Man","sani","sevaman"];
+const clamp = v => Math.max(0, Math.min(1, v));
+let W, H, S;
+
+function resize(){
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight; S = Math.min(W, H * .85);
+  cv.width = W * d; cv.height = H * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+// Matnni bir marta chizib olamiz, shunda animatsiya tez ishlaydi
+function sprite(text, color = '#ff2b45'){
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  x.font = '40px Georgia, serif';
+  c.width = Math.ceil(x.measureText(text).width) + 20; c.height = 60;
+  x.font = '40px Georgia, serif';
+  x.fillStyle = color; x.textBaseline = 'middle'; x.textAlign = 'center';
+  x.fillText(text, c.width / 2, 30);
+  return c;
+}
+const loveSprites = LOVE.map(w => sprite(w));
+const finalSprite = sprite("Man sani sevaman");
+const whiteSprites = LOVE.map(w => sprite(w, '#ffffff'));
+const finalWhite = sprite("Man sani sevaman", '#ffffff');
+
+// 3D yurak sirtidagi nuqta
+function heartPoint(){
+  let a, b, c, len;
+  do { a = Math.random()*2-1; b = Math.random()*2-1; c = Math.random()*2-1; len = Math.hypot(a,b,c); }
+  while (len > 1 || len < .1);
+  a /= len; b /= len; c /= len;
+  let lo = 0, hi = 2;
+  for (let i = 0; i < 20; i++){
+    const r = (lo+hi)/2, x = a*r, y = b*r, z = c*r;
+    const f = (x*x + 2.25*y*y + z*z - 1)**3 - x*x*z**3 - .1125*y*y*z**3;
+    f < 0 ? lo = r : hi = r;
+  }
+  return [a*lo, -c*lo, b*lo];
+}
+
+const N = innerWidth < 600 ? 320 : 480;
+const parts = Array.from({length:N}, (_, i) => ({
+  white: Math.floor(i / 24) % 2 === 0,
+  img: (Math.floor(i / 24) % 2 === 0 ? whiteSprites : loveSprites)[i % LOVE.length],
+  h: heartPoint(),
+  x: Math.random()*W, y: Math.random()*H,
+  vx: (Math.random()-.5)*1.2, vy: (Math.random()-.5)*1.2,
+  far: [(Math.random()-.5)*9, (Math.random()-.5)*9, (Math.random()-.5)*5]
+}));
+
+let started = false, gather = 0, name = "";
+let p = 0, target = 0;            // yaqinlashish darajasi: 0 dan 6 gacha
+let rotY = 0, rotX = 0;
+const zoom = d => target = Math.max(0, Math.min(6, target + d));
+
+function start(){
+  name = $('name').value.trim();
+  if (!name){ $('name').focus(); return; }
+  $('name').blur();
+  started = true;
+  $('start').hidden = true; $('controls').hidden = false;
+}
+$('next').onclick = start;
+$('name').onkeydown = e => { if (e.key === 'Enter') start(); };
+$('in').onclick = () => zoom(.5);
+$('out').onclick = () => zoom(-.5);
+$('home').onclick = () => target = 0;
+
+// Barmoq va sichqoncha boshqaruvi
+const pts = new Map();
+let pinch = 0;
+const dist = () => { const [a,b] = [...pts.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
+cv.onpointerdown = e => {
+  cv.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (pts.size === 2) pinch = dist();
+};
+cv.onpointermove = e => {
+  const o = pts.get(e.pointerId);
+  if (!o || !started) return;
+  if (pts.size === 1){
+    rotY += (e.clientX - o.x) * .01;
+    rotX = Math.max(-1.2, Math.min(1.2, rotX + (e.clientY - o.y) * .01));
+  }
+  pts.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (pts.size === 2){ const d = dist(); zoom((d - pinch) / 180); pinch = d; }
+};
+cv.onpointerup = cv.onpointercancel = e => pts.delete(e.pointerId);
+addEventListener('wheel', e => { if (started) zoom(-e.deltaY * .0015); }, {passive:true});
+
+// 3D nuqtani ekranga tushirish
+function project([x,y,z], cam){
+  const cy = Math.cos(rotY), sy = Math.sin(rotY), cx = Math.cos(rotX), sx = Math.sin(rotX);
+  const x1 = x*cy - z*sy, z1 = x*sy + z*cy;
+  const y1 = y*cx - z1*sx, z2 = y*sx + z1*cx;
+  const depth = 3.2 + z2 - cam;
+  if (depth < .25) return null;
+  const k = S * 1.15 / depth;
+  return { x: W/2 + x1*k, y: H*.48 + y1*k, s: 3.2/depth, d: z2 };
+}
+
+function put(img, x, y, height, alpha, angle = 0){
+  if (alpha <= .01) return;
+  const w = img.width * height / img.height;
+  g.globalAlpha = alpha;
+  g.save(); g.translate(x, y); g.rotate(angle);
+  g.drawImage(img, -w/2, -height/2, w, height);
+  g.restore();
+}
+
+function bigText(text, scale, alpha){
+  if (alpha <= 0) return;
+  g.font = '100px Georgia, serif';
+  const size = Math.min(100 * W * .7 / g.measureText(text).width, H * .2) * scale;
+  g.font = size + 'px Georgia, serif';
+  g.globalAlpha = alpha;
+  g.fillStyle = '#ff2b45'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.shadowColor = '#ff2b45'; g.shadowBlur = 25;
+  g.fillText(text, W/2, H*.45);
+  g.shadowBlur = 0;
+}
+
+function frame(t){
+  g.globalAlpha = 1;
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  p += (target - p) * .07;
+  if (started) gather = Math.min(1, gather + .008);
+  if (!pts.size && started) rotY += .004;
+
+  const e = gather * gather * (3 - 2*gather);
+  const fin = clamp(p - 4.8);
+  const beat = .95 * (1 + Math.sin(t * .005) * .025);
+  const base = Math.max(10, S * .028);
+
+  for (const q of parts){
+    if (!started){
+      q.x += q.vx; q.y += q.vy;
+      if (q.x < 0 || q.x > W) q.vx *= -1;
+      if (q.y < 0 || q.y > H) q.vy *= -1;
+    }
+  }
+
+  if (!started){
+    parts.slice(0, 90).forEach(q => put(q.img, q.x, q.y, base * 1.6, .8));
+  } else if (fin === 0){
+    // Birinchi gul va uning ichiga kirish
+    const cam = Math.min(p, 1.5) * 2.8;
+    const fade = 1 - clamp((p - .8) / .5);
+    for (const q of parts){
+      const s = project(q.h.map(v => v*beat), cam);
+      if (!s) continue;
+      put(q.img, q.x + (s.x - q.x)*e, q.y + (s.y - q.y)*e,
+          base * (1 + (s.s - 1)*e), fade * clamp(.85 - s.d*.3));
+    }
+  } else {
+    // Oxirgi gul: so‘zlar har tomondan uchib keladi
+    const f = fin * fin * (3 - 2*fin);
+    for (const q of parts){
+      const pos = q.h.map((v,i) => q.far[i] + (v*beat - q.far[i]) * f);
+      const s = project(pos, 0);
+      if (s) put(q.img, s.x, s.y, base * s.s, f * clamp(.65 - s.d*.45));
+    }
+  }
+
+  // So‘z chiqayotganda orqada aylanadigan so‘zlar
+  const back = started ? clamp((p - .7) / .5) * clamp((5.6 - p) / .6) : 0;
+  if (back > 0){
+    for (let i = 0; i < 90; i++){
+      const ring = .18 + (i % 6) * .13;                       // 6 ta halqa
+      const a = i * 2.4 + t * .00035 * (i % 2 ? 1 : -1);
+      put(parts[i].img, W/2 + Math.cos(a) * W * ring * .65,
+          H*.45 + Math.sin(a) * H * ring * .55, base * 1.7, back * .45);
+    }
+  }
+
+  // Man → sani → sevaman → ism
+  [...WORDS, name].forEach((word, i) => {
+    const d = p - (i + 1.5);
+    if (started && Math.abs(d) < .5)
+      bigText(word, Math.exp(d * 1.4), clamp((.5 - Math.abs(d)) * 4));
+  });
+  if (fin > 0) bigText(name, .55, clamp((p - 5.5) * 2));
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
